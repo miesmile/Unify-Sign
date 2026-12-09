@@ -24,7 +24,9 @@ const SubTaskComponent = {
       deep: true,
       immediate: true,
       handler: function (v) {
-        let newSubTaskChecked = this.subTasks.filter(v => v.enabled).map(v => v.taskCode)
+        let newSubTaskChecked = this.subTasks
+          .filter(v => v.enabled === true || v.enabled === 'true')
+          .map(v => v.taskCode)
         if (JSON.stringify(newSubTaskChecked) != JSON.stringify(this.subTaskChecked)) {
           console.log('触发更新', JSON.stringify(newSubTaskChecked), JSON.stringify(this.subTaskChecked))
           this.subTaskChecked = newSubTaskChecked
@@ -39,7 +41,9 @@ const SubTaskComponent = {
     },
   },
   mounted () {
-    this.subTaskChecked = this.subTasks.filter(v => v.enabled).map(v => v.taskCode)
+    this.subTaskChecked = this.subTasks
+      .filter(v => v.enabled === true || v.enabled === 'true')
+      .map(v => v.taskCode)
   },
   template: `
   <van-checkbox-group v-model="subTaskChecked">
@@ -154,12 +158,57 @@ const SignConfig = {
   methods: {
     onConfigLoad: function (config) {
       console.log('加载完毕：current supported signs:', JSON.stringify(this.configs.supported_signs))
-      this.checked = this.configs.supported_signs.filter(v => v.enabled).map(v => v.taskCode)
+      this.checked = this.collectChecked()
       console.log('checked:', JSON.stringify(this.checked))
     },
-    toggle (index) {
-      console.log('变更索引：', index)
-      this.$refs.checkboxes[index].toggle()
+    /**
+     * 兼容 enabled 被存成字符串 'false'/'true' 的历史数据
+     * （旧版本经 bridge 保存后可能出现字符串，必须按真实布尔判断，否则 'false' 会被当成启用）
+     */
+    toBool (value) {
+      return value === true || value === 'true' || value === 1 || value === '1'
+    },
+    collectChecked () {
+      return (this.configs.supported_signs || [])
+        .filter(v => this.toBool(v.enabled))
+        .map(v => v.taskCode)
+    },
+    isChecked (sign) {
+      return !!sign && this.checked.indexOf(sign.taskCode) > -1
+    },
+    toggleSign (sign) {
+      this.setChecked(sign, !this.isChecked(sign))
+    },
+    /**
+     * 直接以 checked 数组为准设置某个签到任务的选中状态
+     * 不依赖 van-checkbox-group 的 name 匹配，也不依赖 $refs 下标，
+     * 避免两个任务被绑在一起、导致「必须选一个，没法都不选」
+     */
+    setChecked (sign, value) {
+      if (!sign || !sign.taskCode) {
+        return
+      }
+      let index = this.checked.indexOf(sign.taskCode)
+      if (value && index < 0) {
+        this.checked.push(sign.taskCode)
+      } else if (!value && index > -1) {
+        this.checked.splice(index, 1)
+      }
+      this.syncSignEnabled()
+      // 每次点选立即落盘，避免退出页面前没保存导致重新进入后又变回选中
+      this.saveConfigs()
+    },
+    /**
+     * 按 checked 重新计算每个任务的 enabled
+     * 子任务有启用的任务保持启用（子任务页面独立控制）
+     */
+    syncSignEnabled () {
+      (this.configs.supported_signs || []).forEach(sign => {
+        let hasEnabledSubTask = !!(sign.subTasks && sign.subTasks.length > 0
+          && sign.subTasks.filter(st => this.toBool(st.enabled)).length > 0)
+        sign.enabled = this.isChecked(sign) || hasEnabledSubTask
+      })
+      console.log('当前启用任务：', JSON.stringify(this.checked))
     },
     doSetting (taskCode) {
       this.$router.push(this.settingPage[taskCode])
@@ -183,24 +232,11 @@ const SignConfig = {
   watch: {
     checked: function (v) {
       console.log('before change', JSON.stringify(v))
-      this.configs.supported_signs.forEach(s => s.enabled = false)
-      if (v && v.length > 0) {
-        this.configs.supported_signs.filter(s => {
-          if (v.indexOf(s.taskCode) > -1) {
-            return true
-          }
-          // 如果子任务有启用的，直接选中
-          if (s.subTasks && s.subTasks.length > 0 && s.subTasks.filter(st => st.enabled).length > 0) {
-            return true
-          }
-          return false
-        }).forEach(s => s.enabled = true)
-      }
-      console.log(JSON.stringify(this.checked))
+      this.syncSignEnabled()
     }
   },
   mounted () {
-    this.checked = this.configs.supported_signs.filter(v => v.enabled).map(v => v.taskCode)
+    this.checked = this.collectChecked()
   },
   beforeDestroy () {
     console.log('组件销毁，当前配置信息：', JSON.stringify(this.configs))
@@ -214,18 +250,19 @@ const SignConfig = {
       <van-button plain hairline type="primary" size="mini" style="margin: 0 0.3rem;"  @click="toScheduleList">查看执行计划</van-button>
       <van-button plain hairline type="warning" size="mini" style="margin: 0 0.3rem;"  @click="manageGroup">管理执行分组</van-button>
     </tip-block>
-    <van-checkbox-group v-model="checked">
-      <van-cell-group>
-        <template v-for="(supportedSign,index) in configs.supported_signs" :key="supportedSign.taskCode">
-        <van-swipe-cell stop-propagation>
+    <van-cell-group>
+        <template v-for="(supportedSign,index) in configs.supported_signs">
+        <van-swipe-cell :key="'sign-' + supportedSign.taskCode" stop-propagation>
           <template #left>
             <div style="display:flex;height: 100%;">
               <van-button square type="primary" text="设置执行时间" @click="toScheduleConfig(supportedSign.taskCode)"/>
             </div>
           </template>
-          <van-cell clickable :title="supportedSign.name + supportedSign.taskCode" @click="toggle(index)" >
+          <van-cell clickable :title="supportedSign.name + supportedSign.taskCode" @click="toggleSign(supportedSign)" >
             <template #right-icon>
-              <van-checkbox :name="supportedSign.taskCode" ref="checkboxes" v-show="!supportedSign.subTasks || supportedSign.subTasks.length == 0" />
+              <span @click.stop="toggleSign(supportedSign)">
+                <van-checkbox :value="isChecked(supportedSign)" v-show="!supportedSign.subTasks || supportedSign.subTasks.length == 0" />
+              </span>
             </template>
           </van-cell>
           <template #right>
@@ -235,11 +272,10 @@ const SignConfig = {
             </div>
           </template>
         </van-swipe-cell>
-        <template v-if="supportedSign.subTasks && supportedSign.subTasks.length > 0">
-          <sub-task-component :sub-tasks="supportedSign.subTasks" />
-        </template>
+        <sub-task-component v-if="supportedSign.subTasks && supportedSign.subTasks.length > 0"
+          :key="'sub-' + supportedSign.taskCode"
+          :sub-tasks="supportedSign.subTasks" />
         </template>
       </van-cell-group>
-    </van-checkbox-group>
   </div>`
 }
