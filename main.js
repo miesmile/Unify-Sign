@@ -82,6 +82,12 @@ if (!commonFunctions.ensureAccessibilityEnabled()) {
   exit()
 }
 commonFunctions.markExtendSuccess()
+// 启动录屏授权弹窗监视线程：任何时刻系统「录制或共享屏幕」弹窗出现都能自动点掉
+try {
+  require('./lib/prototype/RequestScreenCapture.js').startGlobalWatcher()
+} catch (e) {
+  debugInfo(['启动录屏弹窗监视线程失败：{}', e])
+}
 logInfo('---前置校验完成;启动系统--->>>>')
 logInfo(['脚本版本：{}', config.code_version])
 logInfo(['AutoJS version: {}', app.autojs.versionName])

@@ -61,9 +61,10 @@ function MainExecutor () {
             NotificationHelper.createNotification('有任务执行超时，五分钟后再试', '失败任务名称：' + target.name, 'taskTimeout')
             exit()
           })
-          // 自动处理系统「录制或共享屏幕」授权弹窗（若有），避免弹窗阻塞当前脚本
+          // 启动/确保录屏授权弹窗监视线程在跑，并兜一次当前可能存在的弹窗
           try {
-            requestScreenCaptureHelper.handleScreenShareDialogIfNeeded()
+            requestScreenCaptureHelper.startGlobalWatcher()
+            requestScreenCaptureHelper.handleScreenShareDialogIfNeeded({ waitTitle: 600, allowDump: true })
           } catch (e) {
             logUtils.debugInfo(['处理截图授权弹窗异常：{}', e])
           }
