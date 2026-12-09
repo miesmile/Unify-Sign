@@ -28,25 +28,13 @@ let default_config = {
       taskCode: 'Yunbaobao',
       script: 'Yunbaobao.js',
       enabled: true,
+      // 云宝宝不再拆子任务：脚本内部按「惊喜礼包 → 开宝箱 → 每日打卡 → 每日看视频」整轮跑，
+      // 并把云宝宝停掉重开后再跑下一轮，直到某一轮没有新广告为止。
+      // 这里只留一个占位子任务，让执行计划/今日已执行判断仍然挂在 Yunbaobao:allInOne 上
       subTasks: [
         {
-          taskCode: 'giftPackage',
-          taskName: '惊喜礼包',
-          enabled: true
-        },
-        {
-          taskCode: 'dailyCheckIn',
-          taskName: '每日打卡',
-          enabled: true
-        },
-        {
-          taskCode: 'dailyWatchVideo',
-          taskName: '每日看视频10次',
-          enabled: true
-        },
-        {
-          taskCode: 'openBox',
-          taskName: '开宝箱赚云币',
+          taskCode: 'allInOne',
+          taskName: '看广告赚云币（整轮）',
           enabled: true
         }
       ]

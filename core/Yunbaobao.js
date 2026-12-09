@@ -231,33 +231,16 @@ function SignRunner () {
   let _package_name = 'com.babystar.enhanced'
   let _app_name = '云宝宝'
 
-  // 子任务（与 config.js 中 supported_signs 的 subTasks 对应，可在配置中单独开关）
+  // 子任务只保留一个占位项（taskCode: allInOne）：云宝宝内部是整轮跑 + 轮间重启，
+  // 拆成「惊喜礼包/每日打卡/看视频/开宝箱」四个子任务会出现「先跑一个、今日已执行、其余跳过」的问题
   this.subTasks = (config.supported_signs.filter(task => task.taskCode === 'Yunbaobao')[0] || {}).subTasks || [
     {
-      taskCode: 'giftPackage',
-      taskName: '惊喜礼包',
-      enabled: true,
-    },
-    {
-      taskCode: 'dailyCheckIn',
-      taskName: '每日打卡',
-      enabled: true,
-    },
-    {
-      taskCode: 'dailyWatchVideo',
-      taskName: '每日看视频10次',
-      enabled: true,
-    },
-    {
-      taskCode: 'openBox',
-      taskName: '开宝箱赚云币',
+      taskCode: 'allInOne',
+      taskName: '看广告赚云币（整轮）',
       enabled: true,
     },
   ]
-  let GIFT_PACKAGE = this.subTasks.filter(task => task.taskCode == 'giftPackage')[0]
-  let DAILY_CHECK_IN = this.subTasks.filter(task => task.taskCode == 'dailyCheckIn')[0]
-  let DAILY_WATCH_VIDEO = this.subTasks.filter(task => task.taskCode == 'dailyWatchVideo')[0]
-  let OPEN_BOX = this.subTasks.filter(task => task.taskCode == 'openBox')[0]
+  let MAIN_TASK = this.subTasks[0] || { taskCode: 'allInOne', taskName: '看广告赚云币（整轮）', enabled: true }
 
   // 单广告最大等待秒数，避免异常广告卡死
   const MAX_AD_SECONDS = 120
@@ -324,45 +307,36 @@ function SignRunner () {
     } catch (e) {
       this.pushWarningLog('签到成功弹窗处理异常：' + e)
     }
-    // 依次执行各广告任务（测试界面可通过 onlySubTask 指定只跑某个子任务，日常执行时为空=全部执行）
-    // 每个子任务单独 try/catch：单个任务异常不再把整个脚本打死（异常终止后框架会当成脚本崩溃）
+    // 整轮执行四个入口：不再拆子任务，也不支持只跑其中一个（入口之间共享广告页状态，拆开会漏，
+    // 而且轮间还要靠重启云宝宝重新发现新入口）。每个入口单独 try/catch，单个入口异常不影响其它入口
     let self = this
     let safeRun = function (name, fn) {
       try {
-        fn()
+        return fn()
       } catch (e) {
-        self.pushWarningLog('子任务「' + name + '」执行异常，已跳过继续：' + e)
-        logUtils.errorInfo(['子任务「{}」执行异常：{}', name, e])
+        self.pushWarningLog('入口「' + name + '」执行异常，已跳过继续：' + e)
+        logUtils.errorInfo(['入口「{}」执行异常：{}', name, e])
+        return false
       }
     }
-    let only = this.onlySubTask
-    // 跑完一轮如果还能看到新广告（入口在奖励弹窗/页面里刷新出来），就回到起点（惊喜礼包）再跑一轮，
-    // 直到「这一轮一条广告都没看成」才算所有广告都看完。指定 onlySubTask 时只跑一轮，方便测试
-    let maxRounds = only ? 1 : 5
+    // 跑完一轮如果还能看到新广告（入口在奖励弹窗/页面里刷新出来），就关掉云宝宝重开、回到起点再跑一轮，
+    // 直到「这一轮一条广告都没看成」才算所有广告都看完
+    let maxRounds = 5
     let round = 0
+    let lastResult = {}
     while (round < maxRounds) {
       round++
       let beforeCount = this._adCount || 0
       this.pushLog('----- 第' + round + '轮：惊喜礼包 → 开宝箱 → 每日打卡 → 每日看视频 -----')
-      if (!only || only == 'giftPackage') {
-        safeRun('惊喜礼包', () => this.doGiftPackage())
-      }
-      if (!only || only == 'openBox') {
-        safeRun('开宝箱赚云币', () => this.doOpenBox())
-      }
-      if (!only || only == 'dailyCheckIn') {
-        safeRun('每日打卡', () => this.doDailyCheckIn())
-      }
-      if (!only || only == 'dailyWatchVideo') {
-        safeRun('每日看视频', () => this.doDailyWatchVideo())
+      lastResult = {
+        giftPackage: safeRun('惊喜礼包', () => this.doGiftPackage()),
+        openBox: safeRun('开宝箱赚云币', () => this.doOpenBox()),
+        dailyCheckIn: safeRun('每日打卡', () => this.doDailyCheckIn()),
+        dailyWatchVideo: safeRun('每日看视频', () => this.doDailyWatchVideo()),
       }
       sleep(1000)
       if (this.isTimeout()) {
         this.pushWarningLog('已达总时长上限（' + (MAX_TOTAL_SECONDS / 60) + '分钟），停止继续重跑')
-        break
-      }
-      if (this.allSubTasksDone()) {
-        this.pushLog('全部子任务已完成，不再重跑')
         break
       }
       let afterCount = this._adCount || 0
@@ -387,11 +361,20 @@ function SignRunner () {
       this.enterCoinPage()
       sleep(1000)
     }
-    if (this.allSubTasksDone()) {
-      this.pushLog('===== 云宝宝看广告全部完成 =====')
+    // 整轮跑完就标记今天这个任务已完成（轮内已经反复确认过没有新广告，不再靠「四个子任务各自标记」）
+    this.pushLog('===== 云宝宝看广告本轮全部完成（共' + round + '轮）=====')
+    // 测试模式下不写库，避免把今天的正式任务误标成已完成
+    if (!config.is_test && !this.test) {
+      this.setSubTaskExecuted(MAIN_TASK)
       this.setExecuted()
-    } else {
-      this.pushWarningLog('存在未完成的子任务，稍后由框架自动重试')
+    }
+    let notRun = []
+    if (lastResult.giftPackage === false) notRun.push('惊喜礼包')
+    if (lastResult.openBox === false) notRun.push('开宝箱')
+    if (lastResult.dailyCheckIn === false) notRun.push('每日打卡')
+    if (lastResult.dailyWatchVideo === false) notRun.push('每日看视频')
+    if (notRun.length > 0) {
+      this.pushWarningLog('以下入口本轮未成功点到（多为今日已领完或入口未出现）：' + notRun.join('、'))
     }
     try {
       commonFunctions.minimize(_package_name)
@@ -418,10 +401,6 @@ function SignRunner () {
         logUtils.debugInfo(['打印结束日志异常：{}', e3])
       }
     }
-  }
-
-  this.allSubTasksDone = function () {
-    return this.subTasks.filter(task => task.enabled !== false).every(task => this.isSubTaskExecuted(task, true))
   }
 
   /**
@@ -1550,7 +1529,7 @@ function SignRunner () {
    * 任务：惊喜礼包（弹窗 -> 观看视频后开启 -> 看广告）
    */
   this.doGiftPackage = function () {
-    return this.runVideoOpenLoop('惊喜礼包', GIFT_PACKAGE,
+    return this.runVideoOpenLoop('惊喜礼包', MAIN_TASK,
       'iv_treasure_box', 'com.babystar.enhanced:id/iv_treasure_box', '惊喜礼包', '惊喜礼包', false)
   }
 
@@ -1558,7 +1537,7 @@ function SignRunner () {
    * 任务：开宝箱赚云币（逻辑与惊喜礼包一致，按钮都是「观看视频后开启」）
    */
   this.doOpenBox = function () {
-    return this.runVideoOpenLoop('开宝箱赚云币', OPEN_BOX,
+    return this.runVideoOpenLoop('开宝箱赚云币', MAIN_TASK,
       'cl_bg', 'com.babystar.enhanced:id/cl_bg', '开宝箱赚云币', '开宝箱赚云币', true)
   }
 
@@ -1568,10 +1547,7 @@ function SignRunner () {
    * 下方若仍是「观看视频后开启」就继续点，直到提示「已达上限」（约15次）为止
    */
   this.runVideoOpenLoop = function (tag, subTask, idShort, fullId, text, desc, preferBottom) {
-    if (!config.is_test && this.isSubTaskExecuted(subTask)) {
-      this.pushLog(tag + '已完成，跳过')
-      return true
-    }
+    // 不再按子任务判断「今日已执行」：整轮重跑时这一项还要重新点一遍才能发现新广告
     if (this.isTimeout()) {
       return false
     }
@@ -1614,7 +1590,6 @@ function SignRunner () {
     if (!openBtn) {
       this.pushWarningLog('未出现「观看视频后开启」按钮')
       this.closePopup()
-      this.setSubTaskExecuted(subTask)
       return true
     }
     // 每次任务开始重置「已达上限」标记
@@ -1634,7 +1609,6 @@ function SignRunner () {
       this.closeAdIfPossible()
     }
     this.closePopup()
-    this.setSubTaskExecuted(subTask)
     return true
   }
 
@@ -1687,10 +1661,6 @@ function SignRunner () {
    * 已领取时点击无反应且无法判断是否点过，故全部点一遍
    */
   this.doDailyCheckIn = function () {
-    if (!config.is_test && this.isSubTaskExecuted(DAILY_CHECK_IN)) {
-      this.pushLog('每日打卡已完成，跳过')
-      return true
-    }
     if (this.isTimeout()) {
       return false
     }
@@ -1774,10 +1744,9 @@ function SignRunner () {
     }
     this.backToCoinPage()
     if (clicked > 0) {
-      this.setSubTaskExecuted(DAILY_CHECK_IN)
       return true
     }
-    this.pushWarningLog('每日打卡未点中任何入口，不标记完成')
+    this.pushWarningLog('每日打卡未点中任何入口')
     return false
   }
 
@@ -1785,10 +1754,6 @@ function SignRunner () {
    * 任务：每日看视频10次（点击文字右侧「进行中」按钮直接看广告，可重复，最多10次）
    */
   this.doDailyWatchVideo = function () {
-    if (!config.is_test && this.isSubTaskExecuted(DAILY_WATCH_VIDEO)) {
-      this.pushLog('每日看视频10次已完成，跳过')
-      return true
-    }
     if (this.isTimeout()) {
       return false
     }
@@ -1880,7 +1845,6 @@ function SignRunner () {
       this.pushLog('每日看视频 本轮耗时' + Math.round((new Date().getTime() - roundStart) / 1000) + '秒')
     }
     if (finished || watched > 0) {
-      this.setSubTaskExecuted(DAILY_WATCH_VIDEO)
       return true
     }
     this.pushWarningLog('每日看视频未执行到任何一次，不标记完成')
