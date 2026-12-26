@@ -8,6 +8,7 @@
  *    - 每日打卡：点击 -> 进入打卡页 -> 三个看视频入口（看视频，领*** / 看N次视频补领 / 看视频领取）
  *      已领取时点击无反应且无法判断，全部点一遍，打开的广告看满后返回
  *    - 每日看视频10次：点击文字右侧的「进行中」按钮 -> 直接看广告（可重复，最多10次）
+ *      「进行中」可能被右下角「开宝箱赚云币」悬浮按钮挡住，点击前先滑动确保按钮完整露出
  *    - 开宝箱赚云币：图片控件(res:id/cl_bg) -> 与惊喜礼包一致
  * 3. 广告开始后分两种结束方式：
  *    - 直接看满：读取右上角倒计时 t，等待 t 秒（或提前检测到奖励/可关闭状态），领取奖励后关闭广告
@@ -328,6 +329,8 @@ function SignRunner () {
       round++
       let beforeCount = this._adCount || 0
       this.pushLog('----- 第' + round + '轮：惊喜礼包 → 开宝箱 → 每日打卡 → 每日看视频 -----')
+      // 上一轮的上划可能把惊喜礼包等顶部入口划出屏幕，新一轮开始前先把列表滚回顶部
+      this.scrollCoinListToTop()
       lastResult = {
         giftPackage: safeRun('惊喜礼包', () => this.doGiftPackage()),
         openBox: safeRun('开宝箱赚云币', () => this.doOpenBox()),
@@ -359,6 +362,8 @@ function SignRunner () {
       sleep(1000)
       this.skipDialogIfPresent()
       this.enterCoinPage()
+      // 轮间重开后同样确认列表回到顶部，避免顶部入口被之前的滚动位置挡住
+      this.scrollCoinListToTop()
       sleep(1000)
     }
     // 整轮跑完就标记今天这个任务已完成（轮内已经反复确认过没有新广告，不再靠「四个子任务各自标记」）
@@ -1526,6 +1531,101 @@ function SignRunner () {
   }
 
   /**
+   * 右下角「开宝箱赚云币」悬浮按钮的估算遮挡区域
+   * 与 runVideoOpenLoop 里悬浮位兜底点击（0.86w / 0.80h）对齐，用于判断列表项按钮是否被它压住
+   */
+  this.floatChestZone = function () {
+    return {
+      left: config.device_width * 0.70,
+      top: config.device_height * 0.66,
+      right: config.device_width,
+      bottom: config.device_height * 0.95,
+    }
+  }
+
+  /**
+   * 判断按钮是否落在右下角悬浮按钮的遮挡区内（被挡住时点下去会误触悬浮按钮）
+   * @param {Object} target 控件节点
+   * @returns {boolean} true 表示按钮中心被悬浮按钮压住，需要先滑动把该行挪出遮挡区
+   */
+  this.isBtnCoveredByFloat = function (target) {
+    if (!target) {
+      return false
+    }
+    let b = null
+    try {
+      b = target.bounds()
+    } catch (e) {
+      return false
+    }
+    if (!b) {
+      return false
+    }
+    let zone = this.floatChestZone()
+    let cx = b.centerX()
+    let cy = b.centerY()
+    // 中心落在悬浮区内即视为被遮挡
+    if (cx >= zone.left && cx <= zone.right && cy >= zone.top && cy <= zone.bottom) {
+      return true
+    }
+    // 按钮下半段与悬浮区右下方相交，也按遮挡处理（按钮右缘被悬浮按钮盖住一角）
+    if (cy >= zone.top && b.bottom > zone.top && b.right > zone.left && b.top < zone.bottom) {
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 查找赚云币列表顶部锚点「惊喜礼包」（文字控件优先，图片资源 id 兜底）
+   * @param {Number} timeout 单次查询超时
+   */
+  this.findCoinListTopAnchor = function (timeout) {
+    let limit = typeof timeout === 'number' ? timeout : 1000
+    let anchor = widgetUtils.widgetGetOne('惊喜礼包', limit, true, true)
+    if (anchor) {
+      return anchor
+    }
+    try {
+      let el = selector().idMatches('iv_treasure_box').findOne(Math.min(limit, 600))
+      if (el) {
+        return el
+      }
+    } catch (e) {
+      logUtils.debugInfo(['顶部锚点 id 探测不可用：{}', e])
+    }
+    return null
+  }
+
+  /**
+   * 把赚云币列表滚回顶部：之前的上划可能把惊喜礼包等顶部入口划出屏幕，
+   * 找不到顶部锚点时手指由上往下滑动（列表向下滚），把顶部入口拉回可见区域
+   * @returns {boolean} 顶部锚点是否已可见
+   */
+  this.scrollCoinListToTop = function () {
+    if (!this.isOnCoinPage()) {
+      return false
+    }
+    if (this.findCoinListTopAnchor()) {
+      return true
+    }
+    this.pushLog('赚云币列表顶部入口不可见，下滑回顶部')
+    for (let i = 0; i < 3; i++) {
+      try {
+        automator.swipe(config.device_width / 2, config.device_height * 0.3, config.device_width / 2, config.device_height * 0.7, 500)
+        sleep(1200)
+      } catch (e) {
+        logUtils.debugInfo(['下滑回顶部失败：{}', e])
+        break
+      }
+      if (this.findCoinListTopAnchor(800)) {
+        this.pushLog('已回到赚云币列表顶部')
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
    * 任务：惊喜礼包（弹窗 -> 观看视频后开启 -> 看广告）
    */
   this.doGiftPackage = function () {
@@ -1638,6 +1738,11 @@ function SignRunner () {
    */
   this.enterCheckInPage = function () {
     let checkIn = widgetUtils.widgetGetOne('每日打卡', 2500)
+    if (!checkIn) {
+      // 上一任务的上划可能把入口移出屏幕：先回顶部再找一次
+      this.scrollCoinListToTop()
+      checkIn = widgetUtils.widgetGetOne('每日打卡', 1500)
+    }
     return this.clickByBounds(checkIn, '每日打卡')
   }
 
@@ -1790,7 +1895,27 @@ function SignRunner () {
         this.pushWarningLog('每日看视频本轮已耗时' + used + '秒，达到任务预算，先结束')
         break
       }
-      let progressBtn = this.findProgressBtn()
+      // 「进行中」按钮可能被右下角「开宝箱赚云币」悬浮按钮挡住，也可能整行在屏幕下方：
+      // 定位后若被遮挡/不可见，先上划把该行挪出遮挡区并重新查找，确保按钮完整露出再点击
+      let progressBtn = null
+      for (let scrollAttempt = 0; scrollAttempt < 3; scrollAttempt++) {
+        progressBtn = this.findProgressBtn()
+        if (progressBtn && !this.isBtnCoveredByFloat(progressBtn)) {
+          break
+        }
+        if (!progressBtn) {
+          this.pushLog('未找到 进行中 按钮，上划一屏后重试')
+        } else {
+          this.pushLog('进行中按钮被右下角悬浮按钮遮挡，上划一屏后重新定位')
+        }
+        try {
+          automator.swipe(config.device_width / 2, config.device_height * 0.65, config.device_width / 2, config.device_height * 0.35, 500)
+          sleep(1200)
+        } catch (e) {
+          logUtils.debugInfo(['上划调整遮挡失败：{}', e])
+          break
+        }
+      }
       if (!progressBtn) {
         this.pushLog('未找到 每日看视频10次 的 进行中 按钮（可能已完成或入口消失）')
         finished = true
