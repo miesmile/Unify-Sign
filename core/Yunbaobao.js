@@ -9,7 +9,7 @@
  *      已领取时点击无反应且无法判断，全部点一遍，打开的广告看满后返回
  *    - 每日看视频10次：点击文字右侧的「进行中」按钮 -> 直接看广告（可重复，最多10次）
  *      「进行中」可能被右下角「开宝箱赚云币」悬浮按钮挡住，点击前先滑动确保按钮完整露出
- *    - 开宝箱赚云币：图片控件(res:id/cl_bg) -> 与惊喜礼包一致
+ *    - 开宝箱赚云币：图片控件(res:id/cl_bg) -> 与惊喜礼包一致（放在每日看视频10次之后，先把10次看完）
  * 3. 广告开始后分两种结束方式：
  *    - 直接看满：读取右上角倒计时 t，等待 t 秒（或提前检测到奖励/可关闭状态），领取奖励后关闭广告
  *    - 跳转类广告：命中跳转文案（我要加速领奖励 / 跳转APP领奖励 等，见下方 JUMP_AD_CASES 情况表），
@@ -328,14 +328,14 @@ function SignRunner () {
     while (round < maxRounds) {
       round++
       let beforeCount = this._adCount || 0
-      this.pushLog('----- 第' + round + '轮：惊喜礼包 → 开宝箱 → 每日打卡 → 每日看视频 -----')
+      this.pushLog('----- 第' + round + '轮：惊喜礼包 → 每日打卡 → 每日看视频 → 开宝箱 -----')
       // 上一轮的上划可能把惊喜礼包等顶部入口划出屏幕，新一轮开始前先把列表滚回顶部
       this.scrollCoinListToTop()
       lastResult = {
         giftPackage: safeRun('惊喜礼包', () => this.doGiftPackage()),
-        openBox: safeRun('开宝箱赚云币', () => this.doOpenBox()),
         dailyCheckIn: safeRun('每日打卡', () => this.doDailyCheckIn()),
         dailyWatchVideo: safeRun('每日看视频', () => this.doDailyWatchVideo()),
+        openBox: safeRun('开宝箱赚云币', () => this.doOpenBox()),
       }
       sleep(1000)
       if (this.isTimeout()) {
