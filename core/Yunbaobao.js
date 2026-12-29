@@ -3,10 +3,10 @@
  *
  * 流程说明：
  * 1. 打开云宝宝 -> 点击主界面下方「赚云币」Tab 进入赚云币页面
- * 2. 依次处理页面上的看广告元素：
- *    - 惊喜礼包：图片控件(res:id/iv_treasure_box) -> 点击 -> 弹窗 -> 点击「观看视频后开启」-> 看广告
+ * 2. 依次处理页面上的看广告元素（每日打卡放最前，先把打卡页的奖励看完）：
  *    - 每日打卡：点击 -> 进入打卡页 -> 三个看视频入口（看视频，领*** / 看N次视频补领 / 看视频领取）
  *      已领取时点击无反应且无法判断，全部点一遍，打开的广告看满后返回
+ *    - 惊喜礼包：图片控件(res:id/iv_treasure_box) -> 点击 -> 弹窗 -> 点击「观看视频后开启」-> 看广告
  *    - 每日看视频10次：点击文字右侧的「进行中」按钮 -> 直接看广告（可重复，最多10次）
  *      「进行中」可能被右下角「开宝箱赚云币」悬浮按钮挡住，点击前先滑动确保按钮完整露出
  *    - 开宝箱赚云币：图片控件(res:id/cl_bg) -> 与惊喜礼包一致（放在每日看视频10次之后，先把10次看完）
@@ -328,12 +328,12 @@ function SignRunner () {
     while (round < maxRounds) {
       round++
       let beforeCount = this._adCount || 0
-      this.pushLog('----- 第' + round + '轮：惊喜礼包 → 每日打卡 → 每日看视频 → 开宝箱 -----')
+      this.pushLog('----- 第' + round + '轮：每日打卡 → 惊喜礼包 → 每日看视频 → 开宝箱 -----')
       // 上一轮的上划可能把惊喜礼包等顶部入口划出屏幕，新一轮开始前先把列表滚回顶部
       this.scrollCoinListToTop()
       lastResult = {
-        giftPackage: safeRun('惊喜礼包', () => this.doGiftPackage()),
         dailyCheckIn: safeRun('每日打卡', () => this.doDailyCheckIn()),
+        giftPackage: safeRun('惊喜礼包', () => this.doGiftPackage()),
         dailyWatchVideo: safeRun('每日看视频', () => this.doDailyWatchVideo()),
         openBox: safeRun('开宝箱赚云币', () => this.doOpenBox()),
       }
@@ -374,9 +374,9 @@ function SignRunner () {
       this.setExecuted()
     }
     let notRun = []
+    if (lastResult.dailyCheckIn === false) notRun.push('每日打卡')
     if (lastResult.giftPackage === false) notRun.push('惊喜礼包')
     if (lastResult.openBox === false) notRun.push('开宝箱')
-    if (lastResult.dailyCheckIn === false) notRun.push('每日打卡')
     if (lastResult.dailyWatchVideo === false) notRun.push('每日看视频')
     if (notRun.length > 0) {
       this.pushWarningLog('以下入口本轮未成功点到（多为今日已领完或入口未出现）：' + notRun.join('、'))
@@ -1525,7 +1525,16 @@ function SignRunner () {
       } catch (e) {
         logUtils.debugInfo(['下滑失败：{}', e])
       }
-      return this.findEntry(idShort, fullId, text, desc, preferBottom)
+      let el = this.findEntry(idShort, fullId, text, desc, preferBottom)
+      if (el) {
+        return el
+      }
+      // 还找不到：入口可能在列表更靠上的位置（如「惊喜礼包」），先滚回顶部再找一次
+      this.pushLog('下滑后仍未找到，尝试回顶部再找：' + desc)
+      if (this.scrollCoinListToTop()) {
+        return this.findEntry(idShort, fullId, text, desc, preferBottom)
+      }
+      return null
     }
     return null
   }
